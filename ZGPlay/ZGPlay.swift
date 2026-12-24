@@ -38,18 +38,32 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate {
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ZGFilter1", encodedContentRuleList: json) { [weak self] list, error in
             guard let self else { return }
             self.rules = list
-            if let list {
+            if let list, UserDefaults.standard.object(forKey: "filterEnabled") as? Bool != false {
                 self.web.configuration.userContentController.add(list)
+                self.configurePlayer(true)
                 self.filtering = true
-            } else { self.message = error?.localizedDescription ?? "ფილტრი ვერ ჩაირთო" }
+            } else if list == nil { self.message = error?.localizedDescription ?? "ფილტრი ვერ ჩაირთო" }
             if self.web.url == nil && !self.web.isLoading { self.start() }
         }
+    }
+    private func configurePlayer(_ enabled: Bool) {
+        let controller = web.configuration.userContentController
+        controller.removeAllUserScripts()
+        guard enabled else { return }
+        guard let url = Bundle.main.url(forResource: "player", withExtension: "js"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else {
+            message = "ვიდეოს პანელი ვერ ჩაიტვირთა"
+            return
+        }
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
     }
     func toggle() {
         guard let rules else { message = "ფილტრი მიუწვდომელია"; return }
         let controller = web.configuration.userContentController
         if filtering { controller.remove(rules) } else { controller.add(rules) }
         filtering.toggle()
+        configurePlayer(filtering)
+        UserDefaults.standard.set(filtering, forKey: "filterEnabled")
         web.reload()
     }
     func start() { web.load(URLRequest(url: home)) }
@@ -145,7 +159,7 @@ struct PlayerScreen: View {
         .alert("ZG Play", isPresented: $help) {
             Button("გასაგებია", role: .cancel) {}
         } message: {
-            Text("მწვანე ფარი ბლოკავს რამდენიმე სარეკლამო დომენს. ყველა რეკლამას ვერ აჩერებს. თუ ვიდეო არ იწყება, გამორთე ფარი. AirPlay-სთვის საჭიროა ვიდეოს თავსებადი მიმღები. YouTube იხსნება iPhone-ზე. CarPlay-ის ვიდეომენიუს სჭირდება Apple-ის ნებართვა და მანქანის მხარდაჭერა.")
+            Text("მწვანე ფარი ბლოკავს რამდენიმე სარეკლამო დომენს და რთავს Skip პანელს. Skip გამოტოვებს რეკლამას მხოლოდ მაშინ, როცა ღილაკი ხელმისაწვდომია. ყველა რეკლამას ვერ აჩერებს. თუ ვიდეო არ იწყება, გამორთე ფარი. AirPlay-სთვის საჭიროა ვიდეოს თავსებადი მიმღები. YouTube იხსნება iPhone-ზე. CarPlay-ის ვიდეომენიუს სჭირდება Apple-ის ნებართვა და მანქანის მხარდაჭერა.")
         }
     }
 }

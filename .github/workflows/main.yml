@@ -43,6 +43,7 @@ jobs:
       - name: Create IPA
         run: |
           test -x build/ZGPlay.app/ZGPlay
+          cmp Web/player.js build/ZGPlay.app/player.js
           plutil -lint build/ZGPlay.app/Info.plist
           lipo build/ZGPlay.app/ZGPlay -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName' build/ZGPlay.app/Info.plist | grep -Fx ZGPlay.CarScene
@@ -50,6 +51,9 @@ jobs:
           cp -R build/ZGPlay.app Payload/
           zip -r ZGPlay.ipa Payload
           unzip -t ZGPlay.ipa
+
+      - name: Test player controls on a local HTML fixture
+        run: python3 Web/test.py
 
       - name: Upload IPA
         uses: actions/upload-artifact@v6
