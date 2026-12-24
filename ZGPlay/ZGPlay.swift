@@ -57,7 +57,7 @@ final class Browser: NSObject, ObservableObject, WKNavigationDelegate {
         let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { start(); return }
         if let url = URL(string: query), url.scheme == "https",
-           let host = url.host?.lowercased(), ["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].contains(host) {
+           let host = url.host?.lowercased(), Clip.youtubeHosts.contains(host) {
             web.load(URLRequest(url: url))
             return
         }
@@ -94,6 +94,8 @@ struct Routes: UIViewRepresentable {
 struct PlayerScreen: View {
     @StateObject private var browser = Browser()
     @State private var query = ""
+    @State private var showShelf = false
+    @State private var direct: Clip?
     @State private var help = false
     @FocusState private var typing: Bool
     func submit() { typing = false; browser.search(query) }
@@ -102,6 +104,9 @@ struct PlayerScreen: View {
             HStack {
                 Text("ZG PLAY").font(.headline.bold()).foregroundStyle(.mint)
                 Spacer()
+                Button { showShelf = true } label: {
+                    Image(systemName: "bookmark.fill").frame(width: 38,height: 44)
+                }.accessibilityLabel("ჩემი ვიდეოები")
                 Button { help = true } label: { Image(systemName: "info.circle").frame(width: 40,height: 44) }
                 Button { browser.toggle() } label: {
                     Image(systemName: browser.filtering ? "checkmark.shield.fill" : "shield.slash")
@@ -123,10 +128,24 @@ struct PlayerScreen: View {
             WebPanel(web: browser.web)
             Text("ვიდეოს უყურე მხოლოდ გაჩერებულ მანქანაში").font(.caption2).foregroundStyle(.secondary).padding(6)
         }.tint(.mint).background(Color(white: 0.065))
+        .sheet(isPresented: $showShelf) {
+            ShelfView(open: { clip in
+                if clip.isWeb { browser.search(clip.id) }
+                else {
+                    browser.web.pauseAllMediaPlayback(completionHandler: nil)
+                    direct = clip
+                }
+            }, address: browser.web.url?.absoluteString ?? "", title: browser.web.title ?? "")
+        }
+        .fullScreenCover(item: $direct) { clip in
+            DirectPlayer(clip: clip).overlay(alignment: .topTrailing) {
+                Button("დახურვა") { direct = nil }.buttonStyle(.borderedProminent).padding()
+            }
+        }
         .alert("ZG Play", isPresented: $help) {
             Button("გასაგებია", role: .cancel) {}
         } message: {
-            Text("მწვანე ფარი ბლოკავს რამდენიმე სარეკლამო დომენს. ყველა რეკლამას ვერ აჩერებს. თუ ვიდეო არ იწყება, გამორთე ფარი. AirPlay-სთვის საჭიროა ვიდეოს თავსებადი მიმღები. ეს აპი CarPlay-ის მენიუში არ გამოჩნდება.")
+            Text("მწვანე ფარი ბლოკავს რამდენიმე სარეკლამო დომენს. ყველა რეკლამას ვერ აჩერებს. თუ ვიდეო არ იწყება, გამორთე ფარი. AirPlay-სთვის საჭიროა ვიდეოს თავსებადი მიმღები. YouTube იხსნება iPhone-ზე. CarPlay-ის ვიდეომენიუს სჭირდება Apple-ის ნებართვა და მანქანის მხარდაჭერა.")
         }
     }
 }

@@ -22,6 +22,11 @@ jobs:
           xcodebuild -version
           find . -name "*.xcodeproj"
 
+      - name: Test saved video links
+        run: |
+          swiftc ZGPlay/Library.swift main.swift -o "$RUNNER_TEMP/check-links"
+          "$RUNNER_TEMP/check-links"
+
       - name: Build iPhone Application
         run: |
           xcodebuild \
@@ -40,6 +45,7 @@ jobs:
           test -x build/ZGPlay.app/ZGPlay
           plutil -lint build/ZGPlay.app/Info.plist
           lipo build/ZGPlay.app/ZGPlay -verify_arch arm64
+          /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName' build/ZGPlay.app/Info.plist | grep -Fx ZGPlay.CarScene
           mkdir -p Payload
           cp -R build/ZGPlay.app Payload/
           zip -r ZGPlay.ipa Payload
