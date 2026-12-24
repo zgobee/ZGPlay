@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
-    timeout-minutes: 15
+    runs-on: macos-26-intel
+    timeout-minutes: 30
 
     steps:
       - name: Download project
@@ -33,17 +33,22 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CONFIGURATION_BUILD_DIR="$PWD/build" \
-            clean build
+            build
 
       - name: Create IPA
         run: |
+          test -x build/ZGPlay.app/ZGPlay
+          plutil -lint build/ZGPlay.app/Info.plist
+          lipo -verify_arch arm64 build/ZGPlay.app/ZGPlay
           mkdir -p Payload
           cp -R build/ZGPlay.app Payload/
           zip -r ZGPlay.ipa Payload
+          unzip -t ZGPlay.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v6
         with:
           name: ZGPlay-iPhone
           path: ZGPlay.ipa
+          if-no-files-found: error
           retention-days: 7
