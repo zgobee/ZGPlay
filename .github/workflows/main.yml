@@ -1,0 +1,49 @@
+name: ZGPlay iPhone Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Download project
+        uses: actions/checkout@v5
+
+      - name: Check Xcode
+        run: |
+          xcodebuild -version
+          find . -name "*.xcodeproj"
+
+      - name: Build iPhone Application
+        run: |
+          xcodebuild \
+            -project ZGPlay/ZGPlay.xcodeproj \
+            -target ZGPlay \
+            -configuration Release \
+            -sdk iphoneos \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CONFIGURATION_BUILD_DIR="$PWD/build" \
+            clean build
+
+      - name: Create IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/ZGPlay.app Payload/
+          zip -r ZGPlay.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v6
+        with:
+          name: ZGPlay-iPhone
+          path: ZGPlay.ipa
+          retention-days: 7
