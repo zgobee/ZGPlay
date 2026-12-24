@@ -1,0 +1,132 @@
+import SwiftUI
+import WebKit
+import AVKit
+import AVFoundation
+
+@main
+struct ZGPlayApp: App {
+    var body: some Scene {
+        WindowGroup { PlayerScreen().preferredColorScheme(.dark) }
+    }
+}
+
+@MainActor
+final class Browser: NSObject, ObservableObject, WKNavigationDelegate {
+    let web: WKWebView
+    @Published var message = ""
+    @Published var canBack = false
+    @Published var filtering = false
+    private var rules: WKContentRuleList?
+    private let home = URL(string: "https://m.youtube.com/")!
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.allowsAirPlayForMediaPlayback = true
+        web = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        web.navigationDelegate = self
+        web.allowsBackForwardNavigationGestures = true
+        web.isOpaque = false
+        web.backgroundColor = .black
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        } catch { message = error.localizedDescription }
+        let json = #"""
+        [{"trigger": {"url-filter": "^https?://([a-z0-9-]+\\.)*doubleclick\\.net/"}, "action": {"type": "block"}}, {"trigger": {"url-filter": "^https?://([a-z0-9-]+\\.)*googlesyndication\\.com/"}, "action": {"type": "block"}}, {"trigger": {"url-filter": "^https?://([a-z0-9-]+\\.)*googleadservices\\.com/"}, "action": {"type": "block"}}]
+        """#
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ZGFilter1", encodedContentRuleList: json) { [weak self] list, error in
+            guard let self else { return }
+            self.rules = list
+            if let list {
+                self.web.configuration.userContentController.add(list)
+                self.filtering = true
+            } else { self.message = error?.localizedDescription ?? "ფილტრი ვერ ჩაირთო" }
+            if self.web.url == nil && !self.web.isLoading { self.start() }
+        }
+    }
+    func toggle() {
+        guard let rules else { message = "ფილტრი მიუწვდომელია"; return }
+        let controller = web.configuration.userContentController
+        if filtering { controller.remove(rules) } else { controller.add(rules) }
+        filtering.toggle()
+        web.reload()
+    }
+    func start() { web.load(URLRequest(url: home)) }
+    func search(_ input: String) {
+        let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { start(); return }
+        if let url = URL(string: query), url.scheme == "https",
+           let host = url.host?.lowercased(), ["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].contains(host) {
+            web.load(URLRequest(url: url))
+            return
+        }
+        var parts = URLComponents(string: "https://m.youtube.com/results")!
+        parts.queryItems = [URLQueryItem(name: "search_query", value: query)]
+        if let url = parts.url { web.load(URLRequest(url: url)) }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        canBack = webView.canGoBack
+    }
+    func report(_ error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { message = error.localizedDescription }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { report(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { report(error) }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+}
+
+struct WebPanel: UIViewRepresentable {
+    let web: WKWebView
+    func makeUIView(context: Context) -> WKWebView { web }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+}
+struct Routes: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = true
+        picker.tintColor = .white
+        picker.activeTintColor = .systemMint
+        return picker
+    }
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+}
+struct PlayerScreen: View {
+    @StateObject private var browser = Browser()
+    @State private var query = ""
+    @State private var help = false
+    @FocusState private var typing: Bool
+    func submit() { typing = false; browser.search(query) }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("ZG PLAY").font(.headline.bold()).foregroundStyle(.mint)
+                Spacer()
+                Button { help = true } label: { Image(systemName: "info.circle").frame(width: 40,height: 44) }
+                Button { browser.toggle() } label: {
+                    Image(systemName: browser.filtering ? "checkmark.shield.fill" : "shield.slash")
+                        .foregroundStyle(browser.filtering ? Color.mint : Color.gray).frame(width: 40,height: 44)
+                }.accessibilityLabel("საცდელი ფილტრი")
+                Routes().frame(width: 44,height: 44)
+            }.padding(.horizontal)
+            HStack {
+                Button { browser.web.goBack() } label: { Image(systemName: "chevron.left").frame(width: 32,height: 44) }
+                Button { query = ""; typing = false; browser.start() } label: { Image(systemName: "house").frame(height: 44) }
+                TextField("ძიება ან YouTube ბმული", text: $query)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing)
+                    .submitLabel(.search).onSubmit { submit() }.textFieldStyle(.roundedBorder)
+                Button { submit() } label: { Image(systemName: "magnifyingglass").frame(width: 34,height: 44) }
+            }.padding(.horizontal, 10)
+            if !browser.message.isEmpty {
+                Button(browser.message + "  ✕") { browser.message = "" }.font(.caption).padding(8)
+            }
+            WebPanel(web: browser.web)
+            Text("ვიდეოს უყურე მხოლოდ გაჩერებულ მანქანაში").font(.caption2).foregroundStyle(.secondary).padding(6)
+        }.tint(.mint).background(Color(white: 0.065))
+        .alert("ZG Play", isPresented: $help) {
+            Button("გასაგებია", role: .cancel) {}
+        } message: {
+            Text("მწვანე ფარი ბლოკავს რამდენიმე სარეკლამო დომენს. ყველა რეკლამას ვერ აჩერებს. თუ ვიდეო არ იწყება, გამორთე ფარი. AirPlay-სთვის საჭიროა ვიდეოს თავსებადი მიმღები. ეს აპი CarPlay-ის მენიუში არ გამოჩნდება.")
+        }
+    }
+}
