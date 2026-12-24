@@ -1,6 +1,7 @@
 import SwiftUI
 import CarPlay
 import AVKit
+import WebKit
 import Combine
 
 @MainActor
@@ -36,7 +37,11 @@ struct ShelfView: View {
             List {
                 Section {
                     Text(shelf.connection).font(.footnote)
+                    if Bundle.main.object(forInfoDictionaryKey: "ZGCarBrowser") as? Bool == true {
+                        Text("საცდელი რეჟიმი • YouTube-ის სანიშნეები გამოჩნდება მხოლოდ იმ შემთხვევაში, თუ iOS მანქანის ვებფანჯარას გახსნის.").font(.caption)
+                    } else {
                     Text("CarPlay-ზე მხოლოდ MP4, MOV, M4V და HLS ბმულებია ხელმისაწვდომი, თუ აპს Apple-ის ნებართვა აქვს და მანქანას ვიდეოს მხარდაჭერა. YouTube იხსნება iPhone-ზე.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section("დამატება") {
                     TextField("სახელი", text: $title)
@@ -125,5 +130,104 @@ final class CarScene: UIResponder, CPTemplateApplicationSceneDelegate, CPSession
         controller = nil
         session = nil
         Shelf.shared.connection = "CarPlay Video • კავშირი არ არის"
+    }
+}
+
+// Experimental, selected only by Parked.plist. The OS must provide the car scene.
+@MainActor
+final class ParkedScene: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var session: ParkedSession?
+    func scene(_ scene: UIScene, willConnectTo connection: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard connection.role.rawValue == "UIWindowSceneSessionRoleCarPlay",
+              let screen = scene as? UIWindowScene else { return }
+        let model = ParkedSession()
+        session = model
+        let car = UIWindow(windowScene: screen)
+        car.rootViewController = UIHostingController(rootView: ParkedPanel(model: model).preferredColorScheme(.dark))
+        window = car
+        car.isHidden = false
+        Shelf.shared.connection = "ZG Play • მანქანის ეკრანი დაკავშირებულია"
+    }
+    func sceneWillResignActive(_ scene: UIScene) { session?.lock() }
+    func sceneDidEnterBackground(_ scene: UIScene) { session?.lock() }
+    func sceneDidDisconnect(_ scene: UIScene) {
+        session?.lock()
+        window?.isHidden = true
+        window = nil
+        session = nil
+        Shelf.shared.connection = "CarPlay Video • კავშირი არ არის"
+    }
+}
+
+@MainActor
+final class ParkedSession: ObservableObject {
+    @Published private(set) var browser: Browser?
+    func unlock() {
+        guard browser == nil else { return }
+        NotificationCenter.default.post(name: .parkedPlayerStarted, object: nil)
+        browser = Browser()
+    }
+    func lock() {
+        browser?.web.pauseAllMediaPlayback(completionHandler: nil)
+        browser?.web.stopLoading()
+        browser = nil
+    }
+}
+
+extension Notification.Name {
+    static let parkedPlayerStarted = Notification.Name("ZGPlay.parkedPlayerStarted")
+}
+
+struct ParkedPanel: View {
+    @ObservedObject var model: ParkedSession
+    var body: some View {
+        if let browser = model.browser {
+            CarYouTube(browser: browser, lock: model.lock)
+        } else {
+            VStack(spacing: 12) {
+                Text("ZG PLAY").font(.headline).foregroundStyle(.mint)
+                Text("ვიდეო მხოლოდ გაჩერებულ მანქანაში").font(.title3)
+                Text("მოძრაობამდე დახურე ვიდეო. აპი სიჩქარეს ვერ ადგენს.").font(.footnote)
+                Button("გაჩერებული ვარ • YouTube") { model.unlock() }
+                    .buttonStyle(.borderedProminent).tint(.teal).controlSize(.large)
+            }.multilineTextAlignment(.center).padding()
+        }
+    }
+}
+
+struct CarYouTube: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject private var shelf = Shelf.shared
+    let lock: () -> Void
+    @State private var saved = false
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 2) {
+                Button { lock() } label: { Image(systemName: "stop.fill").foregroundStyle(.red).frame(width: 52,height: 48) }.accessibilityLabel("გაჩერება")
+                Button { saved = false; browser.start() } label: { Image(systemName: "house.fill").frame(width: 52,height: 48) }.accessibilityLabel("YouTube")
+                Button { saved.toggle() } label: { Image(systemName: saved ? "play.rectangle" : "bookmark.fill").frame(width: 52,height: 48) }.accessibilityLabel("შენახული")
+                Button { saved = false; browser.web.goBack() } label: { Image(systemName: "chevron.left").frame(width: 52,height: 48) }.accessibilityLabel("უკან")
+            }.tint(.mint)
+            ZStack {
+                WebPanel(web: browser.web).opacity(saved ? 0 : 1).allowsHitTesting(!saved)
+                if saved {
+                    let pages = shelf.clips.filter { $0.isWeb }
+                    if pages.isEmpty {
+                        Text("შეინახე YouTube-ის ბმული ZGPlay-ში iPhone-ზე").multilineTextAlignment(.center)
+                    } else {
+                        List(pages) { clip in
+                            Button(clip.name) { browser.search(clip.id); saved = false }.frame(minHeight: 44)
+                        }
+                    }
+                }
+            }
+        }.onChange(of: saved) { _, visible in
+            if visible { browser.web.pauseAllMediaPlayback(completionHandler: nil) }
+        }.overlay(alignment: .bottom) {
+            if !browser.message.isEmpty {
+                Button(browser.message + " ×") { browser.message = "" }.padding(6).background(.black)
+            }
+        }
     }
 }

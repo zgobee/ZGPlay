@@ -52,6 +52,19 @@ jobs:
           zip -r ZGPlay.ipa Payload
           unzip -t ZGPlay.ipa
 
+      - name: Build optional parked browser
+        run: |
+          xcodebuild -project ZGPlay/ZGPlay.xcodeproj -target ZGPlay -configuration Release -sdk iphoneos ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO INFOPLIST_FILE=Parked.plist CONFIGURATION_BUILD_DIR="$PWD/parked" build
+          app="$PWD/parked/ZGPlay.app"
+          lipo "$app/ZGPlay" -verify_arch arm64
+          cmp Web/player.js "$app/player.js"
+          /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleCarPlay:0:UISceneDelegateClassName' "$app/Info.plist" | grep -Fx ZGPlay.ParkedScene
+          mkdir -p parked-pkg/Payload
+          cp -R "$app" parked-pkg/Payload/
+          cd parked-pkg
+          zip -r ../ZGPlay-Parked.ipa Payload
+          unzip -t ../ZGPlay-Parked.ipa
+
       - name: Test player controls on a local HTML fixture
         run: python3 Web/test.py
 
@@ -59,6 +72,8 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: ZGPlay-iPhone
-          path: ZGPlay.ipa
+          path: |
+            ZGPlay.ipa
+            ZGPlay-Parked.ipa
           if-no-files-found: error
           retention-days: 7
