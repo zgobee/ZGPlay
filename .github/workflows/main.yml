@@ -40,16 +40,10 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build" \
             build
 
-      - name: Generate original offline video fixture
-        run: |
-          command -v ffmpeg || brew install ffmpeg
-          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -af volume=0.05 -movflags +faststart build/ZGPlay.app/ZGTest.mp4
-          ffprobe -v error -show_entries stream=codec_type,codec_name build/ZGPlay.app/ZGTest.mp4
-          test -s build/ZGPlay.app/ZGTest.mp4
-
       - name: Create IPA
         run: |
           test -x build/ZGPlay.app/ZGPlay
+          cmp ZGPlay/ZGTest.mp4 build/ZGPlay.app/ZGTest.mp4
           cmp Web/player.js build/ZGPlay.app/player.js
           plutil -lint build/ZGPlay.app/Info.plist
           lipo build/ZGPlay.app/ZGPlay -verify_arch arm64
