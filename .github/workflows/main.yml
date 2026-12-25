@@ -40,6 +40,13 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build" \
             build
 
+      - name: Generate original offline video fixture
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac -af volume=0.05 -movflags +faststart build/ZGPlay.app/ZGTest.mp4
+          ffprobe -v error -show_entries stream=codec_type,codec_name build/ZGPlay.app/ZGTest.mp4
+          test -s build/ZGPlay.app/ZGTest.mp4
+
       - name: Create IPA
         run: |
           test -x build/ZGPlay.app/ZGPlay
@@ -49,21 +56,9 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName' build/ZGPlay.app/Info.plist | grep -Fx ZGPlay.CarScene
           mkdir -p Payload
           cp -R build/ZGPlay.app Payload/
-          zip -r ZGPlay.ipa Payload
-          unzip -t ZGPlay.ipa
-
-      - name: Build optional parked browser
-        run: |
-          xcodebuild -project ZGPlay/ZGPlay.xcodeproj -target ZGPlay -configuration Release -sdk iphoneos ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO INFOPLIST_FILE=Parked.plist CONFIGURATION_BUILD_DIR="$PWD/parked" build
-          app="$PWD/parked/ZGPlay.app"
-          lipo "$app/ZGPlay" -verify_arch arm64
-          cmp Web/player.js "$app/player.js"
-          /usr/libexec/PlistBuddy -c 'Print :UIApplicationSceneManifest:UISceneConfigurations:UIWindowSceneSessionRoleCarPlay:0:UISceneDelegateClassName' "$app/Info.plist" | grep -Fx ZGPlay.ParkedScene
-          mkdir -p parked-pkg/Payload
-          cp -R "$app" parked-pkg/Payload/
-          cd parked-pkg
-          zip -r ../ZGPlay-Parked.ipa Payload
-          unzip -t ../ZGPlay-Parked.ipa
+          zip -r ZGPlay-V0.5.ipa Payload
+          unzip -t ZGPlay-V0.5.ipa
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/ZGPlay.app/Info.plist | grep -Fx 0.5
 
       - name: Test player controls on a local HTML fixture
         run: python3 Web/test.py
@@ -71,9 +66,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v6
         with:
-          name: ZGPlay-iPhone
-          path: |
-            ZGPlay.ipa
-            ZGPlay-Parked.ipa
+          name: ZGPlay-V0.5-iPhone
+          path: ZGPlay-V0.5.ipa
           if-no-files-found: error
           retention-days: 7

@@ -1,25 +1,15 @@
-# ZG Play 0.4
+# ZGPlay 0.5 – official CarPlay video test
 
-ZGPlay-Parked.ipa არის ექსპერიმენტული ვარიანტი YouTube-ის ცალკე ფანჯრით. იყენებს Parked.plist-ს და არაოფიციალურ UIWindowSceneSessionRoleCarPlay როლს. იდეის წყაროა https://github.com/rPlayAI/cafari-lite . iOS-მა შესაძლოა ეს ფანჯარა საერთოდ არ შექმნას. საჭიროა Apple-ის დამტკიცებული CarPlay პროფილით ხელმოწერა. ხელმოუწერელი ფაილის გადმოწერა წვდომას არ იძლევა. მოწყობილობაზე არც გაშვება და არც ვიდეოდაკვრა დადასტურებული არ არის.
+This is an **unsigned** iPhone test IPA. A normal sideload can test the phone interface, not grant the CarPlay Video entitlement. No unofficial CarPlay scene or manual park override is used in this version. The original iPhone YouTube browser remains; YouTube is NOT sent to CarPlay by this version.
 
-გამოიყენე მხოლოდ დაპარკინგებულ მანქანაში. გაჩერების ხელით დადასტურების შემდეგ იხსნება YouTube. წითელი ღილაკი ხურავს ვიდეოს. გადაადგილებამდე დახურე, ავტომატური სიჩქარის ამოცნობა არ არის. კავშირის დაკარგვისას ან სცენის დეაქტივაციისას აპი აჩერებს დაკვრას. iPhone-ზე შენახული YouTube ბმულები ცალკე სიაში ჩანს. ფილტრი გამოტოვებს მხოლოდ ხელმისაწვდომ რეკლამებს და შეიძლება შეწყვიტოს მუშაობა.
+## Test
+1. Install the IPA with your existing signing tool for the phone-only test. Open the bookmark icon and run the included eight-second offline color/motion and quiet audio test.
+2. In the same screen, refresh the audio route. The last CarPlay scene event is recorded separately; an audio route is not proof of video authorization.
+3. To test the official video interface, obtain Apple approval for com.apple.developer.carplay-video and use a matching development/distribution provisioning profile and team. Sign with CODE_SIGN_ENTITLEMENTS=CarPlay.entitlements and the correct registered bundle ID. For such a signed build, include ZGTest.mp4 as a resource before signing (the unsigned CI packages the fixture after compiling).
+4. Use a supported vehicle in Park or Xcode CarPlay Simulator Standard Video Playback. Launch ZGPlay on the car and select the offline test. The system controls whether video is displayed; disconnect stops playback. If no icon appears, check the signed entitlement and host support. The app cannot determine host capability before receiving its official scene.
+5. Do not enter credentials or private stream URLs into public GitHub issues. Test only content you own or have permission to play.
 
-## სტანდარტული ZGPlay.ipa
+Apple sample: https://developer.apple.com/documentation/carplay/integrating-your-video-app-with-carplay
+Entitlement: https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.carplay-video
 
-iPhone-ზე სანიშნე ხსნის ვიდეოების სიას. შეინახე მიმდინარე YouTube გვერდი ან ჩასვი საკუთარი ვიდეოს პირდაპირი HTTPS ბმული (.mp4, .mov, .m4v ან .m3u8). ბმულები ლოკალურად ინახება. არ შეინახო საიდუმლო ტოკენიანი მისამართები. სიის წასაშლელად კონკრეტული ჩანაწერი მარცხნივ გასწიე.
-
-YouTube მუშაობს iPhone-ის ვებხედში. საცდელი ფილტრი ყველა რეკლამას ვერ ბლოკავს. ვიდეოს გასაზიარებლად საჭიროა თავსებადი AirPlay მიმღები.
-
-## CarPlay
-
-CarScene განკუთვნილია პირდაპირი ვიდეობმულებისთვის გაჩერებულ მანქანაში. YouTube გვერდები მანქანის სიაში არ გადადის. ავტომობილის მიერ ვიდეოს მხარდაჭერას აპი ამოწმებს მხოლოდ CarPlay სესიის გახსნისას. ღილაკის არჩანება თავისთავად მიზეზს ვერ ადგენს.
-
-GitHub Actions ამოწმებს ბმულებს, აწყობს ხელმოუწერელ IPA-ს და ამოწმებს CarPlay სცენის რეგისტრაციას. ეს ფაილი პირდაპირ არ ინსტალირდება. ჩვეულებრივი ხელმოწერა CarPlay-ს არ ააქტიურებს.
-Apple-ისგან ვიდეოს უფლების მიღების შემდეგ Xcode-ში მიუთითე შესაბამისი Team და Bundle ID, აირჩიე ამ უფლების შემცველი პროფილი და დააყენე CODE_SIGN_ENTITLEMENTS = CarPlay.entitlements. გამოიყენე iOS 26.4+ SDK. შეამოწმე CarPlay Simulator-ში Standard Video Playback და გაჩერებულ მანქანაში. შეამოწმე ვიდეო, აუდიო, გათიშვისას შეჩერება და შეცდომები. რეალურ მანქანაზე ტესტი ჯერ არ ჩატარებულა.
-
-https://developer.apple.com/documentation/carplay/integrating-your-video-app-with-carplay
-
-## Safari და YouTube
-მწვანე ფარი რთავს Web/player.js-ს. ის მხოლოდ YouTube-ის გვერდზე მუშაობს, მალავს ზოგიერთ სარეკლამო ბლოკს და ცდილობს აქტიური Skip Ad ღილაკის დაჭერას. რეკლამები, რომელთა გამოტოვებაც შეუძლებელია, შეიძლება დარჩეს. × ხურავს პანელს განახლებამდე. AirPlay-ის ღილაკი ვიდეოს ბრაუზერის მენიუს ხსნის, თუ ვიდეო და მიმღები თავსებადია. AirPlay არ ამატებს CarPlay-ის მენიუს.
-
-Safari-ს სანიშნის შესაქმნელად გაუშვი python3 Web/test.py ZGPlay-Safari.txt და Safari-ში ახალი სანიშნის მისამართი ჩაანაცვლე ამ ფაილის სრული ტექსტით. გახსენი ვიდეო m.youtube.com-ზე და აირჩიე სანიშნე გაჩერებულ მანქანაში. გვერდის განახლებისას სანიშნე თავიდან გაუშვი. საიტის ცვლილებებმა ან ბრაუზერის შეზღუდვებმა შეიძლება ხელი შეუშალოს მუშაობას.
+The existing CI uses the available Xcode on macos-26-intel, with the iOS 26.4-era CarPlay API already used by this repo. Apple's current sample requires Xcode/iOS 27.3 or later. A successful compilation is not physical vehicle validation.

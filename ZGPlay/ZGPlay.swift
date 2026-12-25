@@ -116,7 +116,7 @@ struct PlayerScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("ZG PLAY").font(.headline.bold()).foregroundStyle(.mint)
+                Text("ZG PLAY 0.5").font(.headline.bold()).foregroundStyle(.mint)
                 Spacer()
                 Button { showShelf = true } label: {
                     Image(systemName: "bookmark.fill").frame(width: 38,height: 44)
@@ -142,7 +142,7 @@ struct PlayerScreen: View {
             WebPanel(web: browser.web)
             Text("ვიდეოს უყურე მხოლოდ გაჩერებულ მანქანაში").font(.caption2).foregroundStyle(.secondary).padding(6)
         }.tint(.mint).background(Color(white: 0.065))
-        .onReceive(NotificationCenter.default.publisher(for: .parkedPlayerStarted)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .carPlayerStarted)) { _ in
             browser.web.pauseAllMediaPlayback(completionHandler: nil)
             direct = nil
         }
@@ -163,7 +163,7 @@ struct PlayerScreen: View {
         .alert("ZG Play", isPresented: $help) {
             Button("გასაგებია", role: .cancel) {}
         } message: {
-            Text("მწვანე ფარი ბლოკავს რამდენიმე სარეკლამო დომენს და რთავს Skip პანელს. Skip გამოტოვებს რეკლამას მხოლოდ მაშინ, როცა ღილაკი ხელმისაწვდომია. ყველა რეკლამას ვერ აჩერებს. თუ ვიდეო არ იწყება, გამორთე ფარი. AirPlay-სთვის საჭიროა ვიდეოს თავსებადი მიმღები. მანქანის ვებფანჯარა ექსპერიმენტულია. CarPlay-ის ვიდეომენიუს სჭირდება Apple-ის ნებართვა და მანქანის მხარდაჭერა.")
+            Text("მწვანე ფარი ბლოკავს რამდენიმე სარეკლამო დომენს და რთავს Skip პანელს. Skip გამოტოვებს რეკლამას მხოლოდ მაშინ, როცა ღილაკი ხელმისაწვდომია. ყველა რეკლამას ვერ აჩერებს. თუ ვიდეო არ იწყება, გამორთე ფარი. AirPlay-სთვის საჭიროა ვიდეოს თავსებადი მიმღები. CarPlay-ის ვიდეომენიუს სჭირდება Apple-ის ნებართვა და მანქანის მხარდაჭერა.")
         }
     }
 }

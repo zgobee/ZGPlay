@@ -1,13 +1,23 @@
 import SwiftUI
 import CarPlay
 import AVKit
-import WebKit
+import MediaPlayer
+import AVFoundation
 import Combine
 
 @MainActor
 final class Shelf: ObservableObject {
     static let shared = Shelf()
-    @Published var connection = "CarPlay Video • კავშირი არ არის"
+    @Published var connection = "CarPlay-ის აპის სცენა არ დაკავშირებულა"
+    @Published var lastConnection = UserDefaults.standard.string(forKey: "lastCarScene") ?? "ჯერ არასოდეს"
+    func reportConnection(_ value: String) {
+        connection = value
+        lastConnection = "\(Date().formatted(date: .abbreviated, time: .standard)) • \(value)"
+        UserDefaults.standard.set(lastConnection, forKey: "lastCarScene")
+    }
+    static var testClip: Clip? {
+        Bundle.main.url(forResource: "ZGTest", withExtension: "mp4").map { Clip(url: $0, name: "ZGPlay • Offline video test") }
+    }
     @Published private(set) var clips: [Clip] = [] {
         didSet {
             if let data = try? JSONEncoder().encode(clips) {
@@ -31,17 +41,26 @@ struct ShelfView: View {
     @State var address: String
     @State var title: String
     @State private var invalid = false
+    @State private var route = "უცნობია"
+    private func refreshRoute() {
+        route = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue) • \($0.portName)" }.joined(separator: ", ")
+    }
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Text(shelf.connection).font(.footnote)
-                    if Bundle.main.object(forInfoDictionaryKey: "ZGCarBrowser") as? Bool == true {
-                        Text("საცდელი რეჟიმი • YouTube-ის სანიშნეები გამოჩნდება მხოლოდ იმ შემთხვევაში, თუ iOS მანქანის ვებფანჯარას გახსნის.").font(.caption)
-                    } else {
-                    Text("CarPlay-ზე მხოლოდ MP4, MOV, M4V და HLS ბმულებია ხელმისაწვდომი, თუ აპს Apple-ის ნებართვა აქვს და მანქანას ვიდეოს მხარდაჭერა. YouTube იხსნება iPhone-ზე.").font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text("ბოლო სცენა: " + shelf.lastConnection).font(.caption)
+                    Text("აუდიო მარშრუტი: " + route).font(.caption)
+                    Text("Apple-ის ვიდეო უფლება და თავსებადი მანქანა საჭიროა. აუდიო მარშრუტი მარტო ვიდეოს მხარდაჭერას არ ნიშნავს.").font(.caption).foregroundStyle(.secondary)
+                    Button("მარშრუტის განახლება") { refreshRoute() }
+                }
+                Section("ოფლაინ ტესტი") {
+                    if let clip = Shelf.testClip {
+                        Button("ტესტი iPhone-ზე") { dismiss(); open(clip) }
+                    } else { Text("ტესტის ფაილი არ არის შეფუთული") }
+                    Text("CarPlay-ის მენიუში აირჩიე იგივე ტესტი — ინტერნეტი არ სჭირდება. მხოლოდ დაპარკინგებულ მანქანაში.").font(.caption)
                 }
                 Section("დამატება") {
                     TextField("სახელი", text: $title)
@@ -66,7 +85,8 @@ struct ShelfView: View {
                     }.onDelete(perform: shelf.delete)
                 }
             }
-            .navigationTitle("ჩემი ვიდეოები")
+            .navigationTitle("ჩემი ვიდეოები • 0.5")
+            .onAppear { refreshRoute() }
             .toolbar { Button("დახურვა") { dismiss() } }
         }
     }
@@ -89,145 +109,159 @@ final class CarScene: UIResponder, CPTemplateApplicationSceneDelegate, CPSession
     private var session: CPSessionConfiguration?
     private var subscription: AnyCancellable?
     private let player = AVPlayer()
+    private var active: Clip?
+    private var ticker: Any?
+    private var itemStatus: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var commandTargets: [(MPRemoteCommand, Any)] = []
+    private var rows: [String: CPListItem] = [:]
+
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController) {
         controller = interfaceController
         let config = CPSessionConfiguration(delegate: self)
         session = config
         guard #available(iOS 26.4, *), config.supportsVideoPlayback else {
-            Shelf.shared.connection = "CarPlay • ვიდეო მიუწვდომელია"
-            interfaceController.setRootTemplate(CPListTemplate(title: "ZG Play", sections: []), animated: false, completion: nil)
+            Shelf.shared.reportConnection("CarPlay სცენა გაიხსნა • ვიდეო მხარდაჭერილი არ არის")
+            let list = CPListTemplate(title: "ZGPlay", sections: [])
+            list.emptyViewTitleVariants = ["Video unavailable on this host"]
+            interfaceController.setRootTemplate(list, animated: false, completion: nil)
             return
         }
-        Shelf.shared.connection = "CarPlay • ვიდეო მხარდაჭერილია"
-        let list = CPListTemplate(title: "ZG Play", sections: [])
-        list.emptyViewTitleVariants = ["დაამატე ვიდეო iPhone-ზე"]
+        Shelf.shared.reportConnection("CarPlay სცენა გაიხსნა • Video supported")
+        player.allowsExternalPlayback = true
+        let list = CPListTemplate(title: "ZGPlay Video", sections: [])
+        list.emptyViewTitleVariants = ["Add a direct video on iPhone"]
         interfaceController.setRootTemplate(list, animated: false, completion: nil)
+        installCommands()
+        ticker = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600), queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.updatePlayback() }
+        }
         subscription = Shelf.shared.$clips.sink { [weak self] clips in
-            let rows = clips.filter { !$0.isWeb }.prefix(30).map { clip -> CPListItem in
-                let row = CPListItem(text: clip.name, detailText: clip.url.host)
+            guard let self else { return }
+            var all = Array(clips.filter { !$0.isWeb }.prefix(29))
+            if let test = Shelf.testClip { all.insert(test, at: 0) }
+            self.rows.removeAll()
+            let items = all.map { clip -> CPListItem in
+                let row = CPListItem(text: clip.name, detailText: clip.url.isFileURL ? "Offline • 8 seconds" : clip.url.host)
+                self.rows[clip.id] = row
                 row.playbackConfiguration = CPPlaybackConfiguration(preferredPresentation: .video, playbackAction: .play, elapsedTime: .zero, duration: .indefinite)
                 row.handler = { [weak self] _, done in
                     defer { done() }
                     guard let self else { return }
-                    do {
-                        let audio = AVAudioSession.sharedInstance()
-                        try audio.setCategory(.playback, mode: .moviePlayback)
-                        try audio.setActive(true)
-                        self.player.replaceCurrentItem(with: AVPlayerItem(url: clip.url))
-                        self.player.play()
-                        self.controller?.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
-                    } catch { Shelf.shared.connection = error.localizedDescription }
+                    if self.active?.id == clip.id && self.player.rate != 0 {
+                        self.player.pause()
+                        self.updatePlayback()
+                    } else {
+                        self.play(clip)
+                    }
                 }
                 return row
             }
-            list.updateSections(rows.isEmpty ? [] : [CPListSection(items: rows)])
+            list.updateSections(items.isEmpty ? [] : [CPListSection(items: items)])
+            self.updatePlayback()
         }
     }
+
+    private func play(_ clip: Clip) {
+        do {
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playback, mode: .moviePlayback)
+            try audio.setActive(true)
+            if active?.id != clip.id || player.currentItem == nil {
+                clearItemObservers()
+                NotificationCenter.default.post(name: .carPlayerStarted, object: nil)
+                active = clip
+                let item = AVPlayerItem(url: clip.url)
+                player.replaceCurrentItem(with: item)
+                itemStatus = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+                    Task { @MainActor in
+                        guard let self, self.player.currentItem === item else { return }
+                        if item.status == .failed {
+                            Shelf.shared.reportConnection("Video error: " + (item.error?.localizedDescription ?? "Unknown"))
+                            self.player.pause()
+                        }
+                        self.updatePlayback()
+                    }
+                }
+                endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                    Task { @MainActor in
+                        self?.player.pause()
+                        self?.player.seek(to: .zero)
+                        self?.updatePlayback()
+                    }
+                }
+            }
+            player.play()
+            updatePlayback()
+        } catch { Shelf.shared.reportConnection("Audio session error: " + error.localizedDescription) }
+    }
+
+    private func installCommands() {
+        let commands = MPRemoteCommandCenter.shared()
+        commandTargets = [
+            (commands.playCommand, commands.playCommand.addTarget { [weak self] _ in
+                Task { @MainActor in if self?.active != nil { self?.player.play(); self?.updatePlayback() } }
+                return .success
+            }),
+            (commands.pauseCommand, commands.pauseCommand.addTarget { [weak self] _ in
+                Task { @MainActor in self?.player.pause(); self?.updatePlayback() }
+                return .success
+            }),
+            (commands.togglePlayPauseCommand, commands.togglePlayPauseCommand.addTarget { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.active != nil else { return }
+                    if self.player.rate == 0 { self.player.play() } else { self.player.pause() }
+                    self.updatePlayback()
+                }
+                return .success
+            })
+        ]
+    }
+
+    private func updatePlayback() {
+        guard #available(iOS 26.4, *) else { return }
+        let elapsed = player.currentTime()
+        let duration = player.currentItem?.duration ?? .indefinite
+        for (id, row) in rows {
+            let selected = active?.id == id
+            row.playbackConfiguration = CPPlaybackConfiguration(preferredPresentation: .video, playbackAction: selected && player.rate != 0 ? .pause : .play, elapsedTime: selected && elapsed.seconds.isFinite ? elapsed : .zero, duration: selected && duration.seconds.isFinite ? duration : .indefinite)
+        }
+        guard let active else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: active.name,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyPlaybackRate: player.rate,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed.seconds.isFinite ? elapsed.seconds : 0
+        ]
+        if duration.seconds.isFinite { info[MPMediaItemPropertyPlaybackDuration] = duration.seconds }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func clearItemObservers() {
+        itemStatus = nil
+        if let observer = endObserver { NotificationCenter.default.removeObserver(observer) }
+        endObserver = nil
+    }
+
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         subscription = nil
+        if let ticker { player.removeTimeObserver(ticker) }
+        ticker = nil
+        clearItemObservers()
+        for (command, token) in commandTargets { command.removeTarget(token) }
+        commandTargets = []
+        rows = [:]
         player.pause()
         player.replaceCurrentItem(with: nil)
+        active = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         controller = nil
         session = nil
-        Shelf.shared.connection = "CarPlay Video • კავშირი არ არის"
-    }
-}
-
-// Experimental, selected only by Parked.plist. The OS must provide the car scene.
-@MainActor
-final class ParkedScene: UIResponder, UIWindowSceneDelegate {
-    var window: UIWindow?
-    private var session: ParkedSession?
-    func scene(_ scene: UIScene, willConnectTo connection: UISceneSession, options: UIScene.ConnectionOptions) {
-        guard connection.role.rawValue == "UIWindowSceneSessionRoleCarPlay",
-              let screen = scene as? UIWindowScene else { return }
-        let model = ParkedSession()
-        session = model
-        let car = UIWindow(windowScene: screen)
-        car.rootViewController = UIHostingController(rootView: ParkedPanel(model: model).preferredColorScheme(.dark))
-        window = car
-        car.isHidden = false
-        Shelf.shared.connection = "ZG Play • მანქანის ეკრანი დაკავშირებულია"
-    }
-    func sceneWillResignActive(_ scene: UIScene) { session?.lock() }
-    func sceneDidEnterBackground(_ scene: UIScene) { session?.lock() }
-    func sceneDidDisconnect(_ scene: UIScene) {
-        session?.lock()
-        window?.isHidden = true
-        window = nil
-        session = nil
-        Shelf.shared.connection = "CarPlay Video • კავშირი არ არის"
-    }
-}
-
-@MainActor
-final class ParkedSession: ObservableObject {
-    @Published private(set) var browser: Browser?
-    func unlock() {
-        guard browser == nil else { return }
-        NotificationCenter.default.post(name: .parkedPlayerStarted, object: nil)
-        browser = Browser()
-    }
-    func lock() {
-        browser?.web.pauseAllMediaPlayback(completionHandler: nil)
-        browser?.web.stopLoading()
-        browser = nil
+        Shelf.shared.reportConnection("CarPlay სცენა გაითიშა")
     }
 }
 
 extension Notification.Name {
-    static let parkedPlayerStarted = Notification.Name("ZGPlay.parkedPlayerStarted")
-}
-
-struct ParkedPanel: View {
-    @ObservedObject var model: ParkedSession
-    var body: some View {
-        if let browser = model.browser {
-            CarYouTube(browser: browser, lock: model.lock)
-        } else {
-            VStack(spacing: 12) {
-                Text("ZG PLAY").font(.headline).foregroundStyle(.mint)
-                Text("ვიდეო მხოლოდ გაჩერებულ მანქანაში").font(.title3)
-                Text("მოძრაობამდე დახურე ვიდეო. აპი სიჩქარეს ვერ ადგენს.").font(.footnote)
-                Button("გაჩერებული ვარ • YouTube") { model.unlock() }
-                    .buttonStyle(.borderedProminent).tint(.teal).controlSize(.large)
-            }.multilineTextAlignment(.center).padding()
-        }
-    }
-}
-
-struct CarYouTube: View {
-    @ObservedObject var browser: Browser
-    @ObservedObject private var shelf = Shelf.shared
-    let lock: () -> Void
-    @State private var saved = false
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 2) {
-                Button { lock() } label: { Image(systemName: "stop.fill").foregroundStyle(.red).frame(width: 52,height: 48) }.accessibilityLabel("გაჩერება")
-                Button { saved = false; browser.start() } label: { Image(systemName: "house.fill").frame(width: 52,height: 48) }.accessibilityLabel("YouTube")
-                Button { saved.toggle() } label: { Image(systemName: saved ? "play.rectangle" : "bookmark.fill").frame(width: 52,height: 48) }.accessibilityLabel("შენახული")
-                Button { saved = false; browser.web.goBack() } label: { Image(systemName: "chevron.left").frame(width: 52,height: 48) }.accessibilityLabel("უკან")
-            }.tint(.mint)
-            ZStack {
-                WebPanel(web: browser.web).opacity(saved ? 0 : 1).allowsHitTesting(!saved)
-                if saved {
-                    let pages = shelf.clips.filter { $0.isWeb }
-                    if pages.isEmpty {
-                        Text("შეინახე YouTube-ის ბმული ZGPlay-ში iPhone-ზე").multilineTextAlignment(.center)
-                    } else {
-                        List(pages) { clip in
-                            Button(clip.name) { browser.search(clip.id); saved = false }.frame(minHeight: 44)
-                        }
-                    }
-                }
-            }
-        }.onChange(of: saved) { _, visible in
-            if visible { browser.web.pauseAllMediaPlayback(completionHandler: nil) }
-        }.overlay(alignment: .bottom) {
-            if !browser.message.isEmpty {
-                Button(browser.message + " ×") { browser.message = "" }.padding(6).background(.black)
-            }
-        }
-    }
+    static let carPlayerStarted = Notification.Name("ZGPlay.carPlayerStarted")
 }
